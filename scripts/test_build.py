@@ -1,3 +1,4 @@
+import re
 import sys
 import tempfile
 import unittest
@@ -32,25 +33,15 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(sorted(x.name for x in Path(d).iterdir()), ["a.svg"])
 
     def test_icons_vendored(self):
-        self.assertEqual(len(list((build.ASSETS / "icons").glob("*.svg"))), 15)
+        self.assertEqual(len(list((build.ASSETS / "icons").glob("*.svg"))), 16)
+
+    def test_every_stack_icon_exists(self):
+        for _, items in build.CONTENT["stack"]:
+            for slug, _ in items:
+                self.assertTrue(build.icon_d(slug).startswith("M"), slug)
 
 
 class DataTests(unittest.TestCase):
-    def test_streak_ending_today(self):
-        self.assertEqual(build.streaks([0, 1, 1, 0, 2, 3, 1]), (3, 3))
-
-    def test_streak_today_zero_counts_from_yesterday(self):
-        self.assertEqual(build.streaks([1, 1, 0, 4, 4, 0]), (2, 2))
-
-    def test_streak_broken_before_yesterday(self):
-        self.assertEqual(build.streaks([5, 5, 5, 0, 0]), (0, 3))
-
-    def test_streak_all_zero(self):
-        self.assertEqual(build.streaks([0, 0, 0]), (0, 0))
-
-    def test_streak_empty(self):
-        self.assertEqual(build.streaks([]), (0, 0))
-
     def test_lang_shares_top5_sum_100(self):
         nodes = [
             {"languages": {"edges": [{"size": 600, "node": {"name": "Python"}}, {"size": 100, "node": {"name": "Shell"}}]}},
@@ -71,8 +62,7 @@ class DataTests(unittest.TestCase):
             "repositories": {"totalCount": 13, "nodes": []},
         }
         s = build.summarize(user)
-        self.assertEqual((s["total"], s["current"], s["longest"], s["repos"], s["langs"], s["updated"]),
-                         (7, 2, 2, 13, [], "2026-09-25"))
+        self.assertEqual(s, {"total": 7, "repos": 13, "langs": [], "updated": "2026-09-25"})
 
 
 class FontTests(unittest.TestCase):
@@ -96,8 +86,13 @@ class FontTests(unittest.TestCase):
         self.assertGreater(build.char_w(14), 5)
 
 
-STATS = {"total": 412, "current": 1, "longest": 9, "repos": 13,
-         "langs": [("Python", 70.0), ("Java", 20.0), ("Shell", 10.0)], "updated": "2026-09-25"}
+STATS = {"total": 1412, "repos": 13,
+         "langs": [("Rust", 42.0), ("Python", 28.0), ("TypeScript", 15.5), ("Java", 9.5), ("JavaScript", 5.0)],
+         "updated": "2026-09-25"}
+
+
+def all_svgs():
+    return build.build_all(STATS)
 
 
 class TemplateTests(unittest.TestCase):
@@ -110,6 +105,7 @@ class TemplateTests(unittest.TestCase):
     def test_card_escapes_text(self):
         svg = build.render_card({"name": "a<b", "desc": "x & y", "lang": "C", "status": "active"})
         self.assertIn("a&lt;b", svg)
+        self.assertIn("a&lt;b", svg)
         self.assertIn("x &amp; y", svg)
         build.validate(svg)
 
@@ -117,29 +113,42 @@ class TemplateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "toolong"):
             build.render_card({"name": "toolong", "desc": "word " * 60, "lang": "C", "status": "active"})
 
+    def test_card_rejects_name_that_runs_into_status(self):
+        with self.assertRaisesRegex(ValueError, "collides"):
+            build.render_card({"name": "x" * 34, "desc": "short", "lang": "Python", "status": "shipped"})
+
+    def test_text_legible_on_a_phone(self):
+        # 840-unit images shown ~330px wide: text under 30 units would drop below ~12px
+        for name, svg in all_svgs().items():
+            self.assertIn('font-size="30"', svg, name)
+            for size in re.findall(r'font-size[=:]"?(\d+)', svg):
+                self.assertGreaterEqual(int(size), build.MIN_TEXT, name)
+            self.assertIn('viewBox="0 0 840 ', svg, name)
+
+    def test_no_external_references(self):
+        # GitHub's image proxy strips anything that loads from elsewhere
+        for name, svg in all_svgs().items():
+            self.assertIsNone(re.search(r'(href|src)="(?!data:)|url\((?!data:|#)|https?://(?!www\.w3\.org/2000/svg)', svg), name)
+
     def test_unknown_status_rejected(self):
         with self.assertRaises(ValueError):
             build.status_mark("paused", 0, 0)
 
-    def test_days_pluralises(self):
-        self.assertEqual((build.days(0), build.days(1), build.days(2)), ("0 days", "1 day", "2 days"))
-
     def test_stats_without_languages(self):
-        svg = build.render_stats(dict(STATS, langs=[], total=0, current=0, longest=0))
+        svg = build.render_stats(dict(STATS, langs=[], total=0))
         self.assertIn("no language data", svg)
         build.validate(svg)
-
-    def test_stats_labels_do_not_collide(self):
-        longest = max(len(l) for l in ("contributions, last year", "current streak", "longest streak, last year", "public repos"))
-        self.assertGreaterEqual(build.STATS_COL - longest * build.char_w(12), 16)
 
     def test_header_text_visible_without_animation(self):
         svg = build.render_header(build.CONTENT)
         self.assertNotIn("opacity:0;", svg)
         self.assertIn(" backwards", svg)
 
-    def test_longest_streak_label_scoped_to_last_year(self):
-        self.assertIn("longest streak, last year", build.render_stats(STATS))
+    def test_stats_have_no_streaks(self):
+        self.assertNotIn("streak", build.render_stats(STATS))
+
+    def test_projects_match_portfolio_order(self):
+        self.assertEqual(list(build.CONTENT["projects"]), ["kleene-star", "homelab", "vessel", "infirmary", "ytdl"])
 
     def test_header_has_reduced_motion(self):
         self.assertIn("prefers-reduced-motion", build.render_header(build.CONTENT))
@@ -148,8 +157,8 @@ class TemplateTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     def test_build_all_names(self):
         self.assertEqual(sorted(build.build_all(STATS)),
-                         ["card-homelab.svg", "card-infirmary.svg", "card-vessel.svg", "card-ytdl.svg",
-                          "header.svg", "stack.svg", "stats.svg"])
+                         ["card-homelab.svg", "card-infirmary.svg", "card-kleene-star.svg", "card-vessel.svg",
+                          "card-ytdl.svg", "header.svg", "stack.svg", "stats.svg"])
 
     def test_fetch_failure_leaves_assets_untouched(self):
         with tempfile.TemporaryDirectory() as d:

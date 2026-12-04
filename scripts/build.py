@@ -23,7 +23,11 @@ ASSETS = ROOT / "assets"
 FONT = ASSETS / "fonts" / "MartianMono[wdth,wght].ttf"
 MAX_BYTES = 50_000
 OUT = ASSETS
-STATS_COL = 240  # metric column pitch in stats.svg
+# Every image is 840 units wide and shown at the README column's width: about 840px on a desktop and
+# about 330px on a phone. Text at 30 units or more stays at about 12px on the phone.
+W = 840
+MIN_TEXT = 30
+NARROW = 75  # Martian Mono's narrowest width axis, so a 30-unit line still fits ~43 characters
 
 C = {
     "ink": "#0A0D10", "panel": "#12171C", "line": "#232B33", "text": "#E6EDF3",
@@ -32,27 +36,28 @@ C = {
 FALLBACK = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 LOGIN = os.environ.get("GH_LOGIN", "Pratham71")
 
+# Projects, summaries, languages and status are copied from the portfolio's
+# content/projects/index.ts (same order), so the two never disagree.
 CONTENT = {
     "name": "PRATHAM NAGPAL",
     "prompt": "pratham@prathlabs:~",
     "lines": ["infrastructure, devops and backend", "cs @ bits pilani dubai · dxb / del"],
-    "status": [("active", "homelab active"), ("shipped", "vessel shipped")],
+    "status": [("shipped", "kleene-star shipped"), ("active", "homelab active")],
     "projects": {
-        "homelab": {"name": "homelab-infrastructure",
-                    "desc": "Multi-node self-hosted stack: Dockerized services, monitoring, remote access over Tailscale.",
+        "kleene-star": {"name": "kleene-star", "desc": "a small language for automata theory",
+                        "lang": "Rust", "status": "shipped"},
+        "homelab": {"name": "homelab-infrastructure", "desc": "multi-node self-hosted stack",
                     "lang": "Shell", "status": "active"},
-        "vessel": {"name": "Vessel", "desc": "A minimal interactive Java notebook environment.",
+        "vessel": {"name": "Vessel", "desc": "minimal interactive java notebook",
                    "lang": "Java", "status": "shipped"},
-        "infirmary": {"name": "medical-appointment-system",
-                      "desc": "College infirmary booking and records: FastAPI, raw SQL on MySQL, Next.js.",
+        "infirmary": {"name": "medical-appointment-system", "desc": "college infirmary booking and records",
                       "lang": "Python", "status": "shipped"},
-        "ytdl": {"name": "YtDownloader",
-                 "desc": "YouTube video and MP3 from the terminal: best quality, playlists, batch.",
+        "ytdl": {"name": "yt-downloader", "desc": "video and audio from over 1000 sites",
                  "lang": "Python", "status": "shipped"},
     },
     "stack": [
-        ("build", [("python", "Python"), ("openjdk", "Java"), ("typescript", "TypeScript"), ("fastapi", "FastAPI"),
-                   ("nextdotjs", "Next.js"), ("postgresql", "PostgreSQL"), ("mongodb", "MongoDB")]),
+        ("build", [("python", "Python"), ("openjdk", "Java"), ("typescript", "TypeScript"), ("rust", "Rust"),
+                   ("fastapi", "FastAPI"), ("nextdotjs", "Next.js"), ("postgresql", "PostgreSQL"), ("mongodb", "MongoDB")]),
         ("run", [("docker", "Docker"), ("debian", "Debian"), ("tailscale", "Tailscale"), ("coolify", "Coolify"),
                  ("grafana", "Grafana"), ("prometheus", "Prometheus"), ("n8n", "n8n"), ("gnubash", "Bash")]),
     ],
@@ -98,21 +103,6 @@ query($login: String!) {
 """
 
 
-def streaks(counts):
-    longest = run = 0
-    for n in counts:
-        run = run + 1 if n else 0
-        longest = max(longest, run)
-    i = len(counts) - 1
-    if i >= 0 and counts[i] == 0:  # today isn't over yet
-        i -= 1
-    current = 0
-    while i >= 0 and counts[i]:
-        current += 1
-        i -= 1
-    return current, longest
-
-
 def lang_shares(nodes):
     totals = {}
     for repo in nodes:
@@ -148,11 +138,10 @@ def fetch(login, tok):
 def summarize(user):
     cal = user["contributionsCollection"]["contributionCalendar"]
     days = [d for w in cal["weeks"] for d in w["contributionDays"]]
-    current, longest = streaks([d["contributionCount"] for d in days])
     repos = user["repositories"]
     return {
-        "total": cal["totalContributions"], "current": current, "longest": longest,
-        "repos": repos["totalCount"], "langs": lang_shares(repos["nodes"]), "updated": days[-1]["date"],
+        "total": cal["totalContributions"], "repos": repos["totalCount"],
+        "langs": lang_shares(repos["nodes"]), "updated": days[-1]["date"],
     }
 
 
@@ -213,7 +202,7 @@ def name_path(text, size, wght=800, wdth=112.5):
 # Defaults live on the root as presentation attributes so per-element fill/font-size
 # attributes still win (a CSS `text{fill:..}` rule would override them).
 SVG_OPEN = ('<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-            'role="img" aria-label="{label}" fill="' + C["muted"] + '" font-size="12">')
+            'role="img" aria-label="{label}" fill="' + C["muted"] + '" font-size="' + str(MIN_TEXT) + '">')
 
 
 def _style(css, extra=""):
@@ -224,21 +213,19 @@ def _frame(w, h):
     return f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="8" fill="{C["panel"]}" stroke="{C["line"]}"/>'
 
 
-def status_mark(kind, x, y):
-    cy = y - 4  # sits on the text's x-height
+def status_mark(kind, x, y, k=1.0):
+    """The status glyph, drawn on a 10-unit grid and scaled by k, sitting on a text line at baseline y."""
+    cy = y - 4 * k  # on the text's x-height
+    t = f'transform="translate({x:.1f} {cy:.1f}) scale({k:g})"'
     if kind == "active":
-        return f'<circle cx="{x + 4:.1f}" cy="{cy}" r="4" fill="{C["ok"]}"/>'
+        return f'<circle {t} cx="4" cy="0" r="4" fill="{C["ok"]}"/>'
     if kind == "building":
-        return (f'<circle cx="{x + 4:.1f}" cy="{cy}" r="3.5" fill="none" stroke="{C["amber"]}" stroke-width="1.5"/>'
-                f'<path d="M{x + 4:.1f} {cy - 3.5}a3.5 3.5 0 0 1 0 7z" fill="{C["amber"]}"/>')
+        return (f'<g {t}><circle cx="4" cy="0" r="3.5" fill="none" stroke="{C["amber"]}" stroke-width="1.5"/>'
+                f'<path d="M4 -3.5a3.5 3.5 0 0 1 0 7z" fill="{C["amber"]}"/></g>')
     if kind == "shipped":
-        return (f'<path d="M{x:.1f} {cy}l3 3l5-6" fill="none" stroke="{C["text"]}" stroke-width="1.8" '
+        return (f'<path {t} d="M0 0l3 3l5-6" fill="none" stroke="{C["text"]}" stroke-width="1.8" '
                 f'stroke-linecap="round" stroke-linejoin="round"/>')
     raise ValueError(f"unknown status {kind!r}")
-
-
-def days(n):
-    return f"{n} day" if n == 1 else f"{n} days"
 
 
 def icon_d(slug):
@@ -247,10 +234,10 @@ def icon_d(slug):
 
 
 def render_header(c):
-    w, h = 840, 260
+    w, h = W, 392
     body = ["$ whoami", *c["lines"], *(t for _, t in c["status"])]
-    css = font_face(c["prompt"] + "".join(body), "pm")
-    name_d, name_w = name_path(c["name"], 40)
+    css = font_face(c["prompt"] + "".join(body), "pm", wdth=87.5)
+    name_d, name_w = name_path(c["name"], 72)
     if name_w > w - 64:
         raise ValueError(f"name is {name_w:.0f}px wide, max {w - 64}")
     # Base state is visible; `backwards` hides lines only while an animation actually runs,
@@ -260,98 +247,134 @@ def render_header(c):
             "@keyframes in{from{transform:translateY(4px);opacity:0}to{transform:none;opacity:1}}"
             ".cur{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
             "@media (prefers-reduced-motion:reduce){text,.l,.cur{animation:none}}")
-    cw = char_w(14)
+    cw = char_w(MIN_TEXT, wdth=87.5)
+    for line in [c["prompt"], *c["lines"]]:
+        if 32 + len(line) * cw > w - 32:
+            raise ValueError(f"header line too wide: {line!r}")
 
     def delay(i):
         return f' style="animation-delay:{i * 80}ms"'
 
     out = [SVG_OPEN.format(w=w, h=h, label=esc(f"{c['name'].title()}, {c['lines'][0]}")),
            _style(css, anim), _frame(w, h),
-           f'<g class="bar"><circle cx="20" cy="18" r="5" fill="{C["line"]}"/><circle cx="36" cy="18" r="5" fill="{C["line"]}"/>'
-           f'<circle cx="52" cy="18" r="5" fill="{C["line"]}"/><text x="72" y="22">{esc(c["prompt"])}</text></g>',
-           f'<path d="M0 36.5H{w}" stroke="{C["line"]}"/>',
-           f'<text x="32" y="76" font-size="14" fill="{C["amber"]}"{delay(0)}>$ whoami</text>',
-           f'<g class="l"{delay(1)}><path transform="translate(32 124)" d="{name_d}" fill="{C["text"]}"/></g>',
-           f'<text x="32" y="158" font-size="14"{delay(2)}>{esc(c["lines"][0])}</text>',
-           f'<text x="32" y="182" font-size="14"{delay(3)}>{esc(c["lines"][1])}</text>']
+           f'<g class="bar"><circle cx="30" cy="32" r="8" fill="{C["line"]}"/><circle cx="54" cy="32" r="8" fill="{C["line"]}"/>'
+           f'<circle cx="78" cy="32" r="8" fill="{C["line"]}"/><text x="108" y="43">{esc(c["prompt"])}</text></g>',
+           f'<path d="M0 64.5H{w}" stroke="{C["line"]}"/>',
+           f'<text x="32" y="118" fill="{C["amber"]}"{delay(0)}>$ whoami</text>',
+           f'<g class="l"{delay(1)}><path transform="translate(32 200)" d="{name_d}" fill="{C["text"]}"/></g>',
+           f'<text x="32" y="256"{delay(2)}>{esc(c["lines"][0])}</text>',
+           f'<text x="32" y="300"{delay(3)}>{esc(c["lines"][1])}</text>']
     x = 32.0
     for kind, label in c["status"]:
-        out.append(f'<g class="l"{delay(4)}>{status_mark(kind, x, 224)}</g>')
-        out.append(f'<text x="{x + 16:.1f}" y="224" font-size="14" fill="{C["text"]}"{delay(4)}>{esc(label)}</text>')
-        x += 16 + len(label) * cw + 28
-    out.append(f'<g class="l"{delay(5)}><rect class="cur" x="{x - 18:.1f}" y="211" width="8" height="16" fill="{C["amber"]}"/></g>')
+        out.append(f'<g class="l"{delay(4)}>{status_mark(kind, x, 356, 2)}</g>')
+        out.append(f'<text x="{x + 28:.1f}" y="356" fill="{C["text"]}"{delay(4)}>{esc(label)}</text>')
+        x += 28 + len(label) * cw + 40
+    if x - 12 > w - 32:
+        raise ValueError("header status line too wide")
+    out.append(f'<g class="l"{delay(5)}><rect class="cur" x="{x - 28:.1f}" y="332" width="14" height="30" fill="{C["amber"]}"/></g>')
     out.append("</svg>")
     return "".join(out)
 
 
 def render_card(p):
-    w, h = 410, 170
-    lines = textwrap.wrap(p["desc"], 42)
-    if len(lines) > 3:
-        raise ValueError(f"description for {p['name']} wraps to {len(lines)} lines, max 3")
-    css = font_face(p["desc"] + p["lang"] + p["status"], "pm") + font_face(p["name"], "pb", wght=600)
+    """One project as a full-width strip, like a line of `ls -l`: name, language and status on the
+    first row, the one-line summary under it."""
+    w, h, pad = W, 124, 28
+    cw = char_w(MIN_TEXT, wdth=NARROW)
+    css = (font_face(p["desc"] + p["lang"] + p["status"], "pm", wdth=NARROW)
+           + font_face(p["name"], "pb", wght=600, wdth=NARROW))
     word = p["status"]
-    chip_w = len(p["lang"]) * char_w(11) + 16
-    out = [SVG_OPEN.format(w=w, h=h, label=esc(f"{p['name']}: {p['desc']} {p['lang']}, {word}")),
+    chip_w = len(p["lang"]) * cw + 16
+    status_w = 16 + 10 + len(word) * cw
+    right = w - pad - status_w - 20 - chip_w  # where the language chip starts
+    name_end = pad + len(p["name"]) * cw
+    if name_end + 16 > right:
+        raise ValueError(f"name {p['name']} collides with its language and status")
+    if pad + len(p["desc"]) * cw > w - pad:
+        raise ValueError(f"description for {p['name']} is too long for one line")
+    sx = w - pad - status_w
+    out = [SVG_OPEN.format(w=w, h=h, label=esc(f"{p['name']}: {p['desc']}. {p['lang']}, {word}")),
            _style(css), _frame(w, h),
-           f'<text x="20" y="38" font-size="16" fill="{C["text"]}" style="font-family:pb,{FALLBACK}">{esc(p["name"])}</text>']
-    for i, line in enumerate(lines):
-        out.append(f'<text x="20" y="{66 + i * 18}">{esc(line)}</text>')
-    out += [f'<rect x="20.5" y="131.5" width="{chip_w:.1f}" height="21" rx="4" fill="none" stroke="{C["line"]}"/>',
-            f'<text x="28" y="146" font-size="11">{esc(p["lang"])}</text>',
-            status_mark(p["status"], 20 + chip_w + 14, 146),
-            f'<text x="{20 + chip_w + 30:.1f}" y="146" font-size="11">{esc(word)}</text>', "</svg>"]
+           f'<text x="{pad}" y="52" fill="{C["text"]}" style="font-family:pb,{FALLBACK}">{esc(p["name"])}</text>',
+           f'<rect x="{right:.1f}" y="22.5" width="{chip_w:.1f}" height="40" rx="4" fill="none" stroke="{C["line"]}"/>',
+           f'<text x="{right + 8:.1f}" y="52">{esc(p["lang"])}</text>',
+           status_mark(p["status"], sx, 52, 2),
+           f'<text x="{sx + 26:.1f}" y="52" fill="{C["text"]}">{esc(word)}</text>',
+           f'<text x="{pad}" y="100">{esc(p["desc"])}</text>', "</svg>"]
     return "".join(out)
 
 
-def render_stack(rows):
-    w, h = 840, 150
+def render_stack(rows, cols=4):
+    """Icons in rows of `cols`, each with its name under it, one block per group (build, run)."""
+    pad, row_h, head_h, icon = 28, 112, 56, 2.0  # icons are 24-unit Simple Icons, drawn at 48
+    cell = (W - 2 * pad) / cols
+    cw = char_w(MIN_TEXT, wdth=NARROW)
     labels = "".join(name for _, items in rows for _, name in items) + "".join(r for r, _ in rows)
-    css = font_face(labels, "pm")
-    out = [SVG_OPEN.format(w=w, h=h, label=esc("Stack. " + " ".join(
-        f"{r}: {', '.join(n for _, n in items)}." for r, items in rows))), _style(css), _frame(w, h)]
-    for row, (label, items) in enumerate(rows):
-        top = 22 + row * 66
-        out.append(f'<text x="24" y="{top + 17}" fill="{C["amber"]}">{esc(label)}</text>')
-        cell = (w - 120) / 8
+    css = font_face(labels, "pm", wdth=NARROW)
+    for _, items in rows:
+        for _, name in items:
+            if len(name) * cw > cell - 12:
+                raise ValueError(f"stack label {name!r} is wider than its cell")
+    gap = 20  # between groups
+    h = 24 + sum(head_h + -(-len(items) // cols) * row_h for _, items in rows) + gap * (len(rows) - 1) + 8
+    out = [SVG_OPEN.format(w=W, h=h, label=esc("Stack. " + " ".join(
+        f"{r}: {', '.join(n for _, n in items)}." for r, items in rows))), _style(css), _frame(W, h)]
+    top = 24
+    for label, items in rows:
+        out.append(f'<text x="{pad}" y="{top + 34}" fill="{C["amber"]}">{esc(label)}</text>')
+        top += head_h
         for i, (slug, name) in enumerate(items):
-            cx = 100 + cell * i + cell / 2
-            out.append(f'<path transform="translate({cx - 12:.1f} {top})" d="{icon_d(slug)}" fill="{C["muted"]}"/>')
-            out.append(f'<text x="{cx:.1f}" y="{top + 42}" font-size="11" text-anchor="middle">{esc(name)}</text>')
+            cx = pad + cell * (i % cols) + cell / 2
+            y = top + (i // cols) * row_h
+            out.append(f'<path transform="translate({cx - 24:.1f} {y + 6}) scale({icon:g})" d="{icon_d(slug)}" fill="{C["muted"]}"/>')
+            out.append(f'<text x="{cx:.1f}" y="{y + 90}" text-anchor="middle" fill="{C["text"]}">{esc(name)}</text>')
+        top += -(-len(items) // cols) * row_h + gap
     out.append("</svg>")
     return "".join(out)
 
 
 def render_stats(s):
-    w, h = 840, 200
-    metrics = [(f"{s['total']:,}", "contributions, last year"), (days(s["current"]), "current streak"),
-               (days(s["longest"]), "longest streak, last year"), (str(s["repos"]), "public repos")]
+    """Contributions in the last year and public repos, then the top languages as a bar with a
+    two-column legend. No streaks: they read as zero on a quiet day."""
+    w, pad = W, 32
+    metrics = [(f"{s['total']:,}", "contributions in the last year"), (str(s["repos"]), "public repos")]
     langs = s["langs"]
+    rows = -(-len(langs) // 2) if langs else 1
+    h = 290 + rows * 46 + 56
     text = ("".join(a + b for a, b in metrics) + "".join(f"{n}{p}%" for n, p in langs)
             + "top languagesno language dataupdated " + s["updated"])
-    css = font_face(text, "pm")
+    css = font_face(text, "pm", wdth=NARROW) + font_face("".join(a for a, _ in metrics) + ",", "pv", wght=700)
+    cw = char_w(MIN_TEXT, wdth=NARROW)
+    vw = char_w(56, wght=700)
     out = [SVG_OPEN.format(w=w, h=h, label=esc(
-        f"{s['total']} contributions in the last year, current streak {days(s['current'])}, "
-        f"longest {days(s['longest'])}, {s['repos']} public repos")),
-        _style(css, ".v{font-size:28px;fill:" + C["text"] + ";font-variant-numeric:tabular-nums}"), _frame(w, h)]
+        f"{s['total']} contributions in the last year, {s['repos']} public repos, top languages: "
+        + (", ".join(f"{n} {p}%" for n, p in langs) or "no data"))),
+        _style(css, f".v{{font-family:pv,{FALLBACK};font-size:56px;fill:{C['text']};font-variant-numeric:tabular-nums}}"),
+        _frame(w, h)]
+    val_w = max(len(a) for a, _ in metrics) * vw
     for i, (value, label) in enumerate(metrics):
-        x, y = 32 + (i % 2) * STATS_COL, 64 + (i // 2) * 72
-        out.append(f'<text class="v" x="{x}" y="{y}">{esc(value)}</text><text x="{x}" y="{y + 20}">{esc(label)}</text>')
-    out.append('<text x="440" y="40">top languages</text>')
+        y = 92 + i * 76
+        if pad + val_w + 24 + len(label) * cw > w - pad:
+            raise ValueError(f"stats line too wide: {label!r}")
+        out.append(f'<text class="v" x="{pad + val_w:.1f}" y="{y}" text-anchor="end">{esc(value)}</text>'
+                   f'<text x="{pad + val_w + 24:.1f}" y="{y}">{esc(label)}</text>')
+    out.append(f'<path d="M{pad} 196.5H{w - pad}" stroke="{C["line"]}"/>')
+    out.append(f'<text x="{pad}" y="244">top languages</text>')
     if not langs:
-        out.append('<text x="440" y="72">no language data</text>')
+        out.append(f'<text x="{pad}" y="{290 + 30}">no language data</text>')
     shades = [1, .72, .5, .34, .22]
-    x, bar_w = 440.0, 368
+    x, bar_w = float(pad), w - 2 * pad
+    col = bar_w / 2
     for i, (name, pct) in enumerate(langs):
         seg = bar_w * pct / 100
-        out.append(f'<rect x="{x:.1f}" y="52" width="{max(seg - 2, 1):.1f}" height="10" rx="2" '
+        out.append(f'<rect x="{x:.1f}" y="262" width="{max(seg - 3, 1):.1f}" height="16" rx="2" '
                    f'fill="{C["amber"]}" fill-opacity="{shades[i]}"/>')
         x += seg
-        y = 92 + i * 20
-        out.append(f'<rect x="440" y="{y - 9}" width="10" height="10" rx="2" fill="{C["amber"]}" fill-opacity="{shades[i]}"/>'
-                   f'<text x="458" y="{y}" fill="{C["text"]}">{esc(name)}</text>'
-                   f'<text x="808" y="{y}" text-anchor="end">{pct}%</text>')
-    out.append(f'<text x="808" y="188" font-size="11" text-anchor="end">updated {esc(s["updated"])}</text></svg>')
+        lx, y = pad + (i % 2) * col, 290 + 30 + (i // 2) * 46
+        out.append(f'<rect x="{lx}" y="{y - 20}" width="20" height="20" rx="2" fill="{C["amber"]}" fill-opacity="{shades[i]}"/>'
+                   f'<text x="{lx + 32}" y="{y}" fill="{C["text"]}">{esc(name)}</text>'
+                   f'<text x="{lx + col - 24:.1f}" y="{y}" text-anchor="end">{pct}%</text>')
+    out.append(f'<text x="{w - pad}" y="{h - 24}" text-anchor="end">updated {esc(s["updated"])}</text></svg>')
     return "".join(out)
 
 
